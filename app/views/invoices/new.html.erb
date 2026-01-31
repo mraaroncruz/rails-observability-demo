@@ -1,0 +1,32 @@
+<div class="container mx-auto px-4 py-8">
+  <h1 class="text-3xl font-bold mb-8">Generate Invoice</h1>
+
+  <%= form_with url: invoices_path, method: :post, class: "bg-white rounded-lg shadow p-6" do |f| %>
+    <div class="mb-6">
+      <label class="block text-sm font-medium mb-2">Select Repositories</label>
+      <div class="space-y-2">
+        <% @repositories.each do |repo| %>
+          <label class="flex items-center">
+            <input type="checkbox" name="repository_ids[]" value="<%= repo.id %>" checked class="mr-2">
+            <%= repo.full_name %> (<%= repo.commits.count %> commits)
+          </label>
+        <% end %>
+      </div>
+    </div>
+
+    <div class="grid grid-cols-2 gap-4 mb-6">
+      <div>
+        <label class="block text-sm font-medium mb-2">Start Date</label>
+        <input type="date" name="start_date" value="<%= 30.days.ago.to_date %>" class="w-full border rounded px-3 py-2">
+      </div>
+      <div>
+        <label class="block text-sm font-medium mb-2">End Date</label>
+        <input type="date" name="end_date" value="<%= Date.current %>" class="w-full border rounded px-3 py-2">
+      </div>
+    </div>
+
+    <button type="submit" class="bg-blue-600 text-white px-6 py-2 rounded hover:bg-blue-700">
+      Generate Invoice
+    </button>
+  <% end %>
+</div>

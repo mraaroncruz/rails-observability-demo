@@ -1,0 +1,292 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+# Demo runner for BillMyCommits observability demo
+# Usage: bin/demo [mode]
+
+MODES = {
+  "normal" => {
+    description: "App works correctly (no bug, no observability)",
+    needs_prometheus_exporter: false,
+    env: {
+      "OBSERVABILITY_LEVEL" => "none",
+      "GITHUB_STALE_CACHE" => "false",
+      "GITHUB_MOCK_MODE" => "true",
+      "GITHUB_FORCE_REFRESH" => "false"
+    }
+  },
+  "broken" => {
+    description: "Bug enabled, no observability (the 'dark' debugging experience)",
+    needs_prometheus_exporter: false,
+    env: {
+      "OBSERVABILITY_LEVEL" => "none",
+      "GITHUB_STALE_CACHE" => "true",
+      "GITHUB_MOCK_MODE" => "true",
+      "GITHUB_FORCE_REFRESH" => "false",
+      "GITHUB_CACHE_AGE_OFFSET_HOURS" => "47"
+    }
+  },
+  "metrics" => {
+    description: "Bug enabled + Prometheus metrics visible",
+    needs_prometheus_exporter: true,
+    env: {
+      "OBSERVABILITY_LEVEL" => "metrics",
+      "GITHUB_STALE_CACHE" => "true",
+      "GITHUB_MOCK_MODE" => "true",
+      "GITHUB_FORCE_REFRESH" => "false",
+      "GITHUB_CACHE_AGE_OFFSET_HOURS" => "47"
+    }
+  },
+  "traces" => {
+    description: "Bug enabled + OpenTelemetry traces in Jaeger",
+    needs_prometheus_exporter: false,
+    env: {
+      "OBSERVABILITY_LEVEL" => "traces",
+      "GITHUB_STALE_CACHE" => "true",
+      "GITHUB_MOCK_MODE" => "true",
+      "GITHUB_FORCE_REFRESH" => "false",
+      "GITHUB_CACHE_AGE_OFFSET_HOURS" => "47"
+    }
+  },
+  "logs" => {
+    description: "Bug enabled + Semantic Logger (structured JSON logs)",
+    needs_prometheus_exporter: false,
+    env: {
+      "OBSERVABILITY_LEVEL" => "logs",
+      "GITHUB_STALE_CACHE" => "true",
+      "GITHUB_MOCK_MODE" => "true",
+      "GITHUB_FORCE_REFRESH" => "false",
+      "GITHUB_CACHE_AGE_OFFSET_HOURS" => "47"
+    }
+  },
+  "full" => {
+    description: "Bug enabled + full observability stack (metrics, traces, logs)",
+    needs_prometheus_exporter: true,
+    env: {
+      "OBSERVABILITY_LEVEL" => "full",
+      "GITHUB_STALE_CACHE" => "true",
+      "GITHUB_MOCK_MODE" => "true",
+      "GITHUB_FORCE_REFRESH" => "false",
+      "GITHUB_CACHE_AGE_OFFSET_HOURS" => "47"
+    }
+  },
+  "fixed" => {
+    description: "Bug mode but force refresh enabled (demonstrates the fix)",
+    needs_prometheus_exporter: true,
+    env: {
+      "OBSERVABILITY_LEVEL" => "full",
+      "GITHUB_STALE_CACHE" => "true",
+      "GITHUB_MOCK_MODE" => "true",
+      "GITHUB_FORCE_REFRESH" => "true",
+      "GITHUB_CACHE_AGE_OFFSET_HOURS" => "47"
+    }
+  },
+  "slow" => {
+    description: "Slow mode - adds latency to API calls (good for showing traces)",
+    needs_prometheus_exporter: true,
+    env: {
+      "OBSERVABILITY_LEVEL" => "full",
+      "GITHUB_STALE_CACHE" => "false",
+      "GITHUB_MOCK_MODE" => "true",
+      "GITHUB_FORCE_REFRESH" => "false",
+      "GITHUB_SLOW_MODE" => "true"
+    }
+  }
+}.freeze
+
+PROMETHEUS_EXPORTER_PORT = 9394
+PROMETHEUS_EXPORTER_PID_FILE = "tmp/pids/prometheus_exporter.pid"
+
+def print_banner
+  puts <<~BANNER
+
+    ╔══════════════════════════════════════════════════════════════════╗
+    ║                     BillMyCommits Demo                           ║
+    ║         "If You Didn't Record It, It Didn't Happen"              ║
+    ╚══════════════════════════════════════════════════════════════════╝
+
+  BANNER
+end
+
+def print_usage
+  print_banner
+  puts "Usage: bin/demo [mode]"
+  puts
+  puts "Available modes:"
+  puts
+  MODES.each do |name, config|
+    puts "  #{name.ljust(10)} #{config[:description]}"
+  end
+  puts
+  puts "Example:"
+  puts "  bin/demo broken    # Start with the bug, no observability"
+  puts "  bin/demo full      # Start with the bug + full observability"
+  puts
+  puts "Utilities:"
+  puts "  bin/demo stop-exporter   # Stop the Prometheus exporter if still running"
+  puts
+  puts "URLs when running:"
+  puts "  App:        http://localhost:3000"
+  puts "  Grafana:    http://localhost:3001  (admin/admin)"
+  puts "  Jaeger:     http://localhost:16686"
+  puts "  Prometheus: http://localhost:9090"
+  puts
+end
+
+def check_docker
+  result = `docker compose ps --services --filter "status=running" 2>/dev/null`.strip
+  running = result.split("\n")
+  required = %w[postgres redis prometheus grafana jaeger]
+  missing = required - running
+
+  if missing.any?
+    puts "WARNING: Some Docker services are not running: #{missing.join(', ')}"
+    puts "Run: docker compose up -d"
+    puts
+    print "Continue anyway? [y/N] "
+    answer = $stdin.gets&.strip&.downcase
+    exit 1 unless answer == "y"
+  end
+end
+
+def check_database
+  # Quick check if database exists by trying to connect
+  system("bin/rails runner 'User.first' 2>/dev/null")
+  unless $?.success?
+    puts "Database not set up. Running setup..."
+    system("bin/rails db:create db:migrate db:seed")
+  end
+end
+
+def prometheus_exporter_running?
+  # Check if something is listening on the prometheus exporter port
+  system("lsof -i :#{PROMETHEUS_EXPORTER_PORT} > /dev/null 2>&1")
+end
+
+def start_prometheus_exporter
+  return if prometheus_exporter_running?
+
+  puts "Starting Prometheus exporter on port #{PROMETHEUS_EXPORTER_PORT}..."
+  
+  # Ensure tmp/pids directory exists
+  FileUtils.mkdir_p("tmp/pids")
+  
+  # Start prometheus_exporter in background
+  pid = spawn(
+    "bundle", "exec", "prometheus_exporter", "-p", PROMETHEUS_EXPORTER_PORT.to_s,
+    out: "log/prometheus_exporter.log",
+    err: "log/prometheus_exporter.log"
+  )
+  Process.detach(pid)
+  
+  # Save PID for cleanup
+  File.write(PROMETHEUS_EXPORTER_PID_FILE, pid.to_s)
+  
+  # Wait a moment for it to start
+  sleep 1
+  
+  if prometheus_exporter_running?
+    puts "Prometheus exporter started (PID: #{pid})"
+  else
+    puts "WARNING: Prometheus exporter may not have started correctly"
+    puts "Check log/prometheus_exporter.log for details"
+  end
+end
+
+def stop_prometheus_exporter
+  if File.exist?(PROMETHEUS_EXPORTER_PID_FILE)
+    pid = File.read(PROMETHEUS_EXPORTER_PID_FILE).strip.to_i
+    begin
+      Process.kill("TERM", pid)
+      puts "Stopped Prometheus exporter (PID: #{pid})"
+    rescue Errno::ESRCH
+      # Process already gone
+    end
+    File.delete(PROMETHEUS_EXPORTER_PID_FILE)
+  end
+end
+
+def run_mode(mode_name)
+  config = MODES[mode_name]
+
+  print_banner
+  puts "Starting in #{mode_name.upcase} mode"
+  puts config[:description]
+  puts
+  puts "Environment:"
+  config[:env].each do |key, value|
+    puts "  #{key}=#{value}"
+  end
+  puts
+
+  # Start prometheus exporter if needed
+  if config[:needs_prometheus_exporter]
+    start_prometheus_exporter
+    puts
+  end
+
+  puts "URLs:"
+  puts "  App:        http://localhost:3000"
+  if config[:env]["OBSERVABILITY_LEVEL"] != "none"
+    puts "  Grafana:    http://localhost:3001  (admin/admin)" if %w[metrics logs full].include?(config[:env]["OBSERVABILITY_LEVEL"])
+    puts "  Jaeger:     http://localhost:16686" if %w[traces full].include?(config[:env]["OBSERVABILITY_LEVEL"])
+    puts "  Prometheus: http://localhost:9090" if %w[metrics full].include?(config[:env]["OBSERVABILITY_LEVEL"])
+  end
+  if %w[logs full].include?(config[:env]["OBSERVABILITY_LEVEL"])
+    puts
+    puts "  Logs: View in Grafana > Explore > Loki datasource"
+  end
+  puts
+  puts "Press Ctrl+C to stop"
+  puts "─" * 70
+  puts
+
+  # Set up signal handler to clean up prometheus exporter
+  if config[:needs_prometheus_exporter]
+    trap("INT") do
+      puts "\nShutting down..."
+      stop_prometheus_exporter
+      exit 0
+    end
+    trap("TERM") do
+      stop_prometheus_exporter
+      exit 0
+    end
+  end
+
+  # Set environment and exec rails server
+  config[:env].each { |key, value| ENV[key] = value }
+  
+  # Use system instead of exec so we can clean up afterward
+  if config[:needs_prometheus_exporter]
+    system("bin/rails", "server")
+    stop_prometheus_exporter
+  else
+    exec("bin/rails", "server")
+  end
+end
+
+# Main
+require "fileutils"
+
+mode = ARGV[0]
+
+if mode.nil? || mode == "help" || mode == "--help" || mode == "-h"
+  print_usage
+  exit 0
+end
+
+if mode == "stop-exporter"
+  stop_prometheus_exporter
+  exit 0
+end
+
+unless MODES.key?(mode)
+  puts "Unknown mode: #{mode}"
+  puts "Run 'bin/demo' to see available modes"
+  exit 1
+end
+
+check_docker
+check_database
+run_mode(mode)

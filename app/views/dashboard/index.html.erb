@@ -1,0 +1,66 @@
+<div class="container mx-auto px-4 py-8">
+  <h1 class="text-3xl font-bold mb-8">BillMyCommits Demo</h1>
+
+  <% if @user %>
+    <div class="bg-white rounded-lg shadow p-6 mb-8">
+      <h2 class="text-xl font-semibold mb-4">Welcome, <%= @user.name || @user.github_username %></h2>
+      <p class="text-gray-600">Connected as @<%= @user.github_username %></p>
+    </div>
+
+    <div class="grid grid-cols-1 md:grid-cols-2 gap-6 mb-8">
+      <div class="bg-white rounded-lg shadow p-6">
+        <h3 class="text-lg font-semibold mb-4">Repositories (<%= @repositories.size %>)</h3>
+        <ul class="space-y-2">
+          <% @repositories.each do |repo| %>
+            <li class="flex justify-between items-center">
+              <span><%= repo.full_name %></span>
+              <span class="text-gray-500"><%= repo.commits.count %> commits</span>
+            </li>
+          <% end %>
+        </ul>
+      </div>
+
+      <div class="bg-white rounded-lg shadow p-6">
+        <h3 class="text-lg font-semibold mb-4">Quick Actions</h3>
+        <div class="space-y-3">
+          <%= link_to "Generate Invoice", new_invoice_path, class: "block w-full text-center bg-blue-600 text-white px-4 py-2 rounded hover:bg-blue-700" %>
+          <% if @repositories.any? %>
+            <%= button_to "Sync All Repos", sync_all_path, method: :post, class: "block w-full text-center bg-green-600 text-white px-4 py-2 rounded hover:bg-green-700" %>
+          <% end %>
+        </div>
+      </div>
+    </div>
+
+    <div class="bg-white rounded-lg shadow p-6">
+      <h3 class="text-lg font-semibold mb-4">Recent Commits</h3>
+      <% if @recent_commits.any? %>
+        <table class="w-full">
+          <thead>
+            <tr class="border-b">
+              <th class="text-left py-2">Message</th>
+              <th class="text-left py-2">Repository</th>
+              <th class="text-left py-2">Date</th>
+            </tr>
+          </thead>
+          <tbody>
+            <% @recent_commits.each do |commit| %>
+              <tr class="border-b">
+                <td class="py-2"><%= truncate(commit.message, length: 60) %></td>
+                <td class="py-2 text-gray-600"><%= commit.repository.name %></td>
+                <td class="py-2 text-gray-600"><%= commit.committed_at.strftime("%Y-%m-%d %H:%M") %></td>
+              </tr>
+            <% end %>
+          </tbody>
+        </table>
+      <% else %>
+        <p class="text-gray-500">No commits yet. Sync your repositories to get started.</p>
+      <% end %>
+    </div>
+  <% else %>
+    <div class="bg-yellow-50 border border-yellow-200 rounded-lg p-6">
+      <h2 class="text-xl font-semibold mb-2">No User Found</h2>
+      <p class="text-gray-600 mb-4">Run seeds to create demo data:</p>
+      <code class="bg-gray-100 px-2 py-1 rounded">bin/rails db:seed</code>
+    </div>
+  <% end %>
+</div>

@@ -1,0 +1,48 @@
+server:
+  http_listen_port: 9080
+  grpc_listen_port: 0
+
+positions:
+  filename: /tmp/positions.yaml
+
+clients:
+  - url: http://loki:3100/loki/api/v1/push
+
+scrape_configs:
+  - job_name: rails
+    static_configs:
+      - targets:
+          - localhost
+        labels:
+          job: rails
+          app: billmycommits
+          __path__: /var/log/rails/development.log
+
+    pipeline_stages:
+      # Parse JSON logs from semantic_logger
+      - json:
+          expressions:
+            level: level
+            timestamp: timestamp
+            message: message
+            name: name
+            payload: payload
+
+      # Extract fields from payload object
+      - json:
+          expressions:
+            event: event
+            repository_id: repository_id
+            repository_name: repository_name
+            cache_age_hours: cache_age_hours
+            validated_with_api: validated_with_api
+            commits_synced: commits_synced
+            etag: etag
+            status: status
+          source: payload
+
+      # Add useful fields as labels for filtering
+      - labels:
+          event:
+          level:
+          name:
