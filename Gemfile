@@ -44,7 +44,7 @@ gem "image_processing", "~> 1.2"
 gem "redis", "~> 5.0"
 
 # HTTP client for GitHub API
-gem "faraday", "~> 2.0"
+gem "faraday", "~> 2.14"
 
 # Observability - toggle with OBSERVABILITY_LEVEL env var
 gem "prometheus_exporter", "~> 2.0"
